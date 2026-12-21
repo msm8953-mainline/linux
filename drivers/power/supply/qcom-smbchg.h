@@ -185,6 +185,7 @@
 #define CURRENT_TERM_DIS		BIT(3)
 #define PRE_FAST_AUTO			0
 #define PRE_FAST_CMD			BIT(5)
+#define CHG_EN_ACTIVE_LOW		BIT(6)
 #define CHG_EN_SRC_CMD			0
 #define CHG_EN_SRC_PIN			BIT(7)
 
