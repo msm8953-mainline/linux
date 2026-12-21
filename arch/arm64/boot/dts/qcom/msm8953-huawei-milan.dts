@@ -95,7 +95,8 @@
 		regulator-max-microvolt = <3050000>;
 		regulator-min-microvolt = <3050000>;
 		enable-active-high;
-		gpio = <&tlmm 48 GPIO_ACTIVE_HIGH>;
+		gpio = <&tlmm 47 GPIO_ACTIVE_HIGH>;
+		startup-delay-us = <160000>;
 	};
 };
 
@@ -144,6 +145,8 @@
 		interrupts-parent = <&tlmm>;
 		interrupts-extended = <&tlmm 65 IRQ_TYPE_EDGE_FALLING>;
 
+		reset-gpios = <&tlmm 64 GPIO_ACTIVE_LOW>;
+
 		#address-cells = <1>;
 		#size-cells = <0>;
 
@@ -156,7 +159,7 @@
 		syna,reset-delay-ms = <200>;
 		syna,startup-delay-ms = <500>;
 
-		status = "disabled";
+		status = "okay";
 
 		rmi4-f01@1 {
 			reg = <0x01>;
