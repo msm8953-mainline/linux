@@ -942,6 +942,19 @@ static void smbchg_detect_work(struct work_struct *work)
 				ERR_PTR(ret));
 			return;
 		}
+	} else if (usb_present && usb_type == POWER_SUPPLY_USB_TYPE_SDP) {
+		/*
+		 * Nothing is negotiated on a standard downstream port (SDP):
+		 * charge with the USB 2.0 full current, the same thing that
+		 * happens when userspace writes it to input_current_limit.
+		 * Userspace can still change the limit afterwards, this work
+		 * only runs when the cable is plugged or unplugged.
+		 */
+		ret = smbchg_usb_set_ilim(chip, smbchg_lc_ilim(false, true));
+		if (ret < 0)
+			dev_err(chip->dev,
+				"Failed to set SDP current limit: %pe\n",
+				ERR_PTR(ret));
 	}
 
 	smbchg_extcon_update(chip, usb_present, otg_present);
