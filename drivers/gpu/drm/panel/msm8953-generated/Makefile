@@ -1,3 +1,6 @@
+obj-$(CONFIG_DRM_PANEL_10OR_G_HX8399C_AUO) += panel-10or-g-hx8399c-auo.o
+obj-$(CONFIG_DRM_PANEL_10OR_G_ILI7807D_DJN_AUO) += panel-10or-g-ili7807d-djn-auo.o
+obj-$(CONFIG_DRM_PANEL_10OR_G_ILI7807D_DJN) += panel-10or-g-ili7807d-djn.o
 obj-$(CONFIG_DRM_PANEL_ASUS_ZE520KL_ILI7807B_BOE) += panel-asus-ze520kl-ili7807b-boe.o
 obj-$(CONFIG_DRM_PANEL_ASUS_ZE520KL_R63350_TM) += panel-asus-ze520kl-r63350-tm.o
 obj-$(CONFIG_DRM_PANEL_ASUS_ZE552KL_ILI7807B_CTC) += panel-asus-ze552kl-ili7807b-ctc.o
@@ -36,9 +39,6 @@ obj-$(CONFIG_DRM_PANEL_MOTOROLA_RIVER_624_TIANMA) += panel-motorola-river-624-ti
 obj-$(CONFIG_DRM_PANEL_MOTOROLA_RIVER_HX83112B_TIANMA) += panel-motorola-river-hx83112b-tianma.o
 obj-$(CONFIG_DRM_PANEL_MOTOROLA_RIVER_NT36672A_TIANMA) += panel-motorola-river-nt36672a-tianma.o
 obj-$(CONFIG_DRM_PANEL_SAMSUNG_GTA2XL_HX8279_TV101WUM) += panel-samsung-gta2xl-hx8279-tv101wum.o
-obj-$(CONFIG_DRM_PANEL_TENOR_HX8399C_AUO) += panel-tenor-hx8399c_auo.o
-obj-$(CONFIG_DRM_PANEL_TENOR_ILI7807D_DJN_AUO) += panel-tenor-ili7807d_djn_auo.o
-obj-$(CONFIG_DRM_PANEL_TENOR_ILI7807D_DJN) += panel-tenor-ili7807d_djn.o
 obj-$(CONFIG_DRM_PANEL_TIANMA_TL052VDXP02) += panel-tianma-tl052vdxp02.o
 obj-$(CONFIG_DRM_PANEL_VSMART_CASUARINA_FT8006P_HLT) += panel-vsmart-casuarina-ft8006p-hlt.o
 obj-$(CONFIG_DRM_PANEL_VSMART_CASUARINA_FT8006P_TRULY) += panel-vsmart-casuarina-ft8006p-truly.o
