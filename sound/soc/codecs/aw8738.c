@@ -8,17 +8,14 @@
 struct aw8738_priv {
 	struct gpio_desc *gpiod_mode;
 	unsigned int mode;
+	bool enabled;
 };
 
-static int aw8738_drv_event(struct snd_soc_dapm_widget *w,
-			    struct snd_kcontrol *kcontrol, int event)
+static int aw8738_enable_gpio(struct aw8738_priv *aw, bool enable)
 {
-	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
-	struct aw8738_priv *aw = snd_soc_component_get_drvdata(c);
 	int i;
 
-	switch (event) {
-	case SND_SOC_DAPM_POST_PMU:
+	if (enable) {
 		for (i = 0; i < aw->mode; i++) {
 			gpiod_set_value_cansleep(aw->gpiod_mode, 0);
 			udelay(2);
@@ -26,10 +23,56 @@ static int aw8738_drv_event(struct snd_soc_dapm_widget *w,
 			udelay(2);
 		}
 		msleep(40);
-		break;
-	case SND_SOC_DAPM_PRE_PMD:
+	} else {
 		gpiod_set_value_cansleep(aw->gpiod_mode, 0);
 		usleep_range(1000, 2000);
+	}
+
+	return 0;
+}
+
+static int aw8738_get_switch(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct aw8738_priv *aw = snd_soc_component_get_drvdata(c);
+
+	ucontrol->value.integer.value[0] = aw->enabled;
+	return 0;
+}
+
+static int aw8738_put_switch(struct snd_kcontrol *kcontrol,
+			     struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct aw8738_priv *aw = snd_soc_component_get_drvdata(c);
+	bool enable = !!ucontrol->value.integer.value[0];
+
+	if (aw->enabled == enable)
+		return 0;
+
+	aw->enabled = enable;
+	aw8738_enable_gpio(aw, enable);
+	return 1;
+}
+
+static const struct snd_kcontrol_new aw8738_controls[] = {
+	SOC_SINGLE_BOOL_EXT("Switch", 0, aw8738_get_switch, aw8738_put_switch),
+};
+
+static int aw8738_drv_event(struct snd_soc_dapm_widget *w,
+			    struct snd_kcontrol *kcontrol, int event)
+{
+	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
+	struct aw8738_priv *aw = snd_soc_component_get_drvdata(c);
+
+	switch (event) {
+	case SND_SOC_DAPM_POST_PMU:
+		if (aw->enabled)
+			aw8738_enable_gpio(aw, true);
+		break;
+	case SND_SOC_DAPM_PRE_PMD:
+		aw8738_enable_gpio(aw, false);
 		break;
 	default:
 		WARN(1, "Unexpected event");
@@ -52,6 +95,8 @@ static const struct snd_soc_dapm_route aw8738_dapm_routes[] = {
 };
 
 static const struct snd_soc_component_driver aw8738_component_driver = {
+	.controls = aw8738_controls,
+	.num_controls = ARRAY_SIZE(aw8738_controls),
 	.dapm_widgets = aw8738_dapm_widgets,
 	.num_dapm_widgets = ARRAY_SIZE(aw8738_dapm_widgets),
 	.dapm_routes = aw8738_dapm_routes,
@@ -73,6 +118,8 @@ static int aw8738_probe(struct platform_device *pdev)
 	if (IS_ERR(aw->gpiod_mode))
 		return dev_err_probe(dev, PTR_ERR(aw->gpiod_mode),
 				     "Failed to get 'mode' gpio");
+
+	aw->enabled = true;
 
 	ret = device_property_read_u32(dev, "awinic,mode", &aw->mode);
 	if (ret)
