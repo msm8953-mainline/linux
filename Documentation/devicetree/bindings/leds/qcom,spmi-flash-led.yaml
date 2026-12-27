@@ -11,12 +11,11 @@ maintainers:
 
 description: |
   Flash LED controller is present inside some Qualcomm Technologies, Inc. PMICs.
-  The flash LED module can have different number of LED channels supported
-  e.g. 3 or 4. There are some different registers between them but they can
-  both support maximum current up to 1.5 A per channel and they can also support
-  ganging 2 channels together to supply maximum current up to 2 A. The current
-  will be split symmetrically on each channel and they will be enabled and
-  disabled at the same time.
+  The 3- and 4-channel modules support flash current up to 1.5 A per channel
+  and can gang two channels to supply up to 2 A. The 2-channel PMI8950
+  module supports torch current up to 200 mA per channel in 12.5 mA steps.
+  When two channels are ganged, the current is split symmetrically and the
+  channels are enabled and disabled together.
 
 properties:
   compatible:
@@ -30,6 +29,7 @@ properties:
           - qcom,pm8350c-flash-led
           - qcom,pm8550-flash-led
           - qcom,pmh0101-flash-led
+          - qcom,pmi8950-flash-led
           - qcom,pmi8998-flash-led
       - const: qcom,spmi-flash-led
 
@@ -56,14 +56,7 @@ patternProperties:
             items:
               enum: [1, 2, 3, 4]
 
-      led-max-microamp:
-        anyOf:
-          - minimum: 5000
-            maximum: 500000
-            multipleOf: 5000
-          - minimum: 10000
-            maximum: 1000000
-            multipleOf: 10000
+      led-max-microamp: true
 
       flash-max-microamp:
         anyOf:
@@ -87,6 +80,52 @@ required:
   - compatible
   - reg
 
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: qcom,pmi8950-flash-led
+    then:
+      patternProperties:
+        "^led-[0-1]$":
+          properties:
+            led-sources:
+              uniqueItems: true
+              items:
+                enum: [1, 2]
+            flash-max-microamp: false
+            flash-max-timeout-us: false
+          allOf:
+            - if:
+                properties:
+                  led-sources:
+                    maxItems: 1
+              then:
+                properties:
+                  led-max-microamp:
+                    minimum: 12500
+                    maximum: 200000
+                    multipleOf: 12500
+              else:
+                properties:
+                  led-max-microamp:
+                    minimum: 25000
+                    maximum: 400000
+                    multipleOf: 25000
+        "^led-[2-3]$": false
+    else:
+      patternProperties:
+        "^led-[0-3]$":
+          properties:
+            led-max-microamp:
+              anyOf:
+                - minimum: 5000
+                  maximum: 500000
+                  multipleOf: 5000
+                - minimum: 10000
+                  maximum: 1000000
+                  multipleOf: 10000
 additionalProperties: false
 
 examples:
@@ -119,6 +158,25 @@ examples:
                 flash-max-microamp = <2000000>;
                 flash-max-timeout-us = <1280000>;
                 function-enumerator = <1>;
+            };
+        };
+    };
+  - |
+    #include <dt-bindings/leds/common.h>
+
+    pmic {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        led-controller@d300 {
+            compatible = "qcom,pmi8950-flash-led", "qcom,spmi-flash-led";
+            reg = <0xd300>;
+
+            led-0 {
+                function = LED_FUNCTION_TORCH;
+                color = <LED_COLOR_ID_WHITE>;
+                led-sources = <1>;
+                led-max-microamp = <112500>;
             };
         };
     };
