@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/i2c/sony,imx486.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Sony IMX486 CMOS Image Sensor
+
+maintainers:
+  - Rafał Opiłowski <me@justsomebody.dev>
+
+description:
+  The Sony IMX486 is a CMOS image sensor with an I2C control interface and
+  a four-lane MIPI CSI-2 D-PHY output.
+
+allOf:
+  - $ref: /schemas/media/video-interface-devices.yaml#
+
+properties:
+  compatible:
+    const: sony,imx486
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    description: 24 MHz external input clock.
+    maxItems: 1
+
+  clock-names:
+    const: xclk
+
+  avdd-supply:
+    description: Analog power supply (2.8 V).
+
+  dvdd-supply:
+    description: Digital core power supply (1.1 V to 1.2 V).
+
+  dovdd-supply:
+    description: Digital I/O power supply (1.8 V).
+
+  vaf-supply:
+    description: Autofocus power supply (2.85 V).
+
+  reset-gpios:
+    description: Active-low sensor reset (XCLR).
+    maxItems: 1
+
+  port:
+    $ref: /schemas/graph.yaml#/$defs/port-base
+    additionalProperties: false
+
+    properties:
+      endpoint:
+        $ref: /schemas/media/video-interfaces.yaml#
+        additionalProperties: false
+
+        properties:
+          bus-type:
+            const: 4
+          clock-lanes:
+            const: 0
+          data-lanes:
+            items:
+              - const: 1
+              - const: 2
+              - const: 3
+              - const: 4
+          link-frequencies:
+            items:
+              - const: 252000000
+          remote-endpoint: true
+
+        required:
+          - clock-lanes
+          - data-lanes
+          - link-frequencies
+
+    required:
+      - endpoint
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - avdd-supply
+  - dvdd-supply
+  - dovdd-supply
+  - vaf-supply
+  - reset-gpios
+  - port
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/media/video-interfaces.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        camera-sensor@10 {
+            compatible = "sony,imx486";
+            reg = <0x10>;
+            clocks = <&cam_clk>;
+            clock-names = "xclk";
+            avdd-supply = <&cam_avdd>;
+            dvdd-supply = <&cam_dvdd>;
+            dovdd-supply = <&cam_dovdd>;
+            vaf-supply = <&cam_vaf>;
+            reset-gpios = <&gpio 4 GPIO_ACTIVE_LOW>;
+
+            port {
+                endpoint {
+                    bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+                    clock-lanes = <0>;
+                    data-lanes = <1 2 3 4>;
+                    link-frequencies = /bits/ 64 <252000000>;
+                    remote-endpoint = <&csi_in>;
+                };
+            };
+        };
+    };
