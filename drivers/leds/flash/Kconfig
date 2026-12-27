@@ -83,12 +83,11 @@ config LEDS_QCOM_FLASH
 	select REGMAP
 	help
 	  This option enables support for the flash module found in Qualcomm
-	  Technologies, Inc. PMICs. The flash module can have 3 or 4 flash LED
-	  channels and each channel is programmable to support up to 1.5 A full
-	  scale current. It also supports connecting two channels' output together
-	  to supply one LED component to achieve current up to 2 A. In such case,
-	  the total LED current will be split symmetrically on each channel and
-	  they will be enabled/disabled at the same time.
+	  Technologies, Inc. PMICs. The PMI8950 supports torch mode on two
+	  channels. Other variants have 3 or 4 flash LED channels, programmable
+	  to support up to 1.5 A each. Two outputs can also supply one LED
+	  with up to 2 A. In that case the channels share the current equally
+	  and switch on and off together.
 
 	  This driver can be built as a module, it will be called "leds-qcom-flash".
 

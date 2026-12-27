@@ -8,6 +8,8 @@
 #include <linux/leds.h>
 #include <linux/led-class-flash.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
@@ -21,9 +23,37 @@
 #define FLASH_TYPE_VAL			0x18
 
 #define FLASH_SUBTYPE_REG		0x05
+#define FLASH_SUBTYPE_2CH_PMI8950_VAL	0x01
 #define FLASH_SUBTYPE_3CH_PM8150_VAL	0x04
 #define FLASH_SUBTYPE_3CH_PMI8998_VAL	0x03
 #define FLASH_SUBTYPE_4CH_VAL		0x07
+
+/* PMI8950 uses the software trigger bits to gate its torch outputs. */
+#define PMI8950_MAX_CURRENT_REG		0x41
+#define PMI8950_LED0_CURRENT_REG	0x42
+#define PMI8950_CLAMP_CURRENT_REG	0x44
+#define PMI8950_CURRENT_MASK		GENMASK(6, 0)
+#define PMI8950_ENABLE_REG		0x46
+#define PMI8950_ENABLE_MODULE		BIT(7)
+#define PMI8950_ENABLE_MASK		GENMASK(7, 5)
+#define PMI8950_STROBE_REG		0x47
+#define PMI8950_STROBE_LED0		BIT(7)
+#define PMI8950_STROBE_CHANNELS		GENMASK(7, 6)
+#define PMI8950_STROBE_HW		BIT(2)
+#define PMI8950_STROBE_MASK		(PMI8950_STROBE_CHANNELS | PMI8950_STROBE_HW)
+#define PMI8950_TIMER_CTRL_REG		0x48
+#define PMI8950_TIMER_CTRL_MASK		GENMASK(1, 0)
+#define PMI8950_TIMER_SAFETY		0
+#define PMI8950_SEC_ACCESS_REG		0xd0
+#define PMI8950_SEC_ACCESS_UNLOCK	0xa5
+#define PMI8950_TORCH_REG		0xe4
+#define PMI8950_TORCH_MASK		GENMASK(1, 0)
+#define PMI8950_TORCH_ENABLE		0
+#define PMI8950_TORCH_DISABLE		0x03
+
+#define PMI8950_TORCH_STEP_UA		12500
+#define PMI8950_TORCH_MAX_UA		200000
+#define PMI8950_CHANNELS		2
 
 #define FLASH_STS_3CH_OTST1		BIT(0)
 #define FLASH_STS_3CH_OTST2		BIT(1)
@@ -89,6 +119,7 @@
 enum hw_type {
 	QCOM_MVFLASH_3CH,
 	QCOM_MVFLASH_4CH,
+	QCOM_FLASH_2CH_PMI8950,
 };
 
 enum led_mode {
@@ -167,15 +198,18 @@ static const struct reg_field mvflash_4ch_regs[REG_MAX_COUNT] = {
 
 struct qcom_flash_data {
 	struct v4l2_flash	**v4l2_flash;
+	struct regmap *regmap;
 	struct regmap_field     *r_fields[REG_MAX_COUNT];
 	struct mutex		lock;
 	enum hw_type		hw_type;
+	u32 reg_base;
 	u32			total_ma;
 	u8			leds_count;
 	u8			max_channels;
 	u8			chan_en_bits;
 	u8			revision;
 	u8			torch_clamp;
+	bool shutting_down;
 };
 
 struct qcom_flash_led {
@@ -190,6 +224,13 @@ struct qcom_flash_led {
 	u8				*chan_id;
 	u8				chan_count;
 	bool				enabled;
+};
+
+
+struct qcom_pmi8950_torch {
+	struct qcom_flash_data *flash_data;
+	struct led_classdev cdev;
+	u8 strobe_bits;
 };
 
 static int set_flash_module_en(struct qcom_flash_led *led, bool en)
@@ -835,6 +876,268 @@ static int qcom_flash_register_led_device(struct device *dev,
 	return qcom_flash_v4l2_init(dev, led, node);
 }
 
+static int qcom_pmi8950_update_bits(struct qcom_flash_data *flash_data,
+				    unsigned int reg, unsigned int mask,
+				    unsigned int val)
+{
+	return regmap_update_bits(flash_data->regmap,
+				  flash_data->reg_base + reg, mask, val);
+}
+
+static int qcom_pmi8950_write_torch(struct qcom_flash_data *flash_data,
+				    unsigned int val)
+{
+	const struct reg_sequence seq[] = {
+		{ flash_data->reg_base + PMI8950_SEC_ACCESS_REG,
+		  PMI8950_SEC_ACCESS_UNLOCK },
+		{ flash_data->reg_base + PMI8950_TORCH_REG, val },
+	};
+
+	/* Keep the secure unlock and protected register write consecutive. */
+	return regmap_multi_reg_write(flash_data->regmap, seq, ARRAY_SIZE(seq));
+}
+
+static int qcom_pmi8950_torch_mode_set(struct qcom_flash_data *flash_data,
+				       bool enable)
+{
+	unsigned int mode = enable ? PMI8950_TORCH_ENABLE :
+				     PMI8950_TORCH_DISABLE;
+	unsigned int val;
+	int ret;
+
+	ret = regmap_read(flash_data->regmap,
+			  flash_data->reg_base + PMI8950_TORCH_REG, &val);
+	if (ret)
+		return ret;
+	if ((val & PMI8950_TORCH_MASK) == mode)
+		return 0;
+
+	val = (val & ~PMI8950_TORCH_MASK) | mode;
+	return qcom_pmi8950_write_torch(flash_data, val);
+}
+
+static int qcom_pmi8950_torch_off(struct qcom_flash_data *flash_data)
+{
+	int ret, ret_strobe;
+
+	ret = qcom_pmi8950_update_bits(flash_data, PMI8950_ENABLE_REG,
+				       PMI8950_ENABLE_MASK, 0);
+	ret_strobe = qcom_pmi8950_update_bits(flash_data, PMI8950_STROBE_REG,
+					      PMI8950_STROBE_MASK, 0);
+	if (ret || ret_strobe)
+		return ret ?: ret_strobe;
+
+	return qcom_pmi8950_torch_mode_set(flash_data, false);
+}
+
+static int qcom_pmi8950_torch_brightness_set(struct led_classdev *cdev,
+					     enum led_brightness brightness)
+{
+	struct qcom_pmi8950_torch *led =
+		container_of(cdev, struct qcom_pmi8950_torch, cdev);
+	struct qcom_flash_data *flash_data = led->flash_data;
+	unsigned int strobe_reg = flash_data->reg_base + PMI8950_STROBE_REG;
+	unsigned int strobe;
+	int i, ret;
+
+	mutex_lock(&flash_data->lock);
+	if (flash_data->shutting_down) {
+		ret = brightness == LED_OFF ? 0 : -ESHUTDOWN;
+		goto unlock;
+	}
+
+	ret = regmap_read(flash_data->regmap, strobe_reg, &strobe);
+	if (ret)
+		goto unlock;
+
+	/* Select software triggers only; preserve OTP bits. */
+	strobe &= ~PMI8950_STROBE_HW;
+	if (brightness == LED_OFF) {
+		strobe &= ~led->strobe_bits;
+		if (strobe & PMI8950_STROBE_CHANNELS)
+			ret = regmap_write(flash_data->regmap, strobe_reg,
+					   strobe);
+		else
+			ret = qcom_pmi8950_torch_off(flash_data);
+		goto unlock;
+	}
+
+	for (i = 0; i < PMI8950_CHANNELS; i++) {
+		if (!(led->strobe_bits & (PMI8950_STROBE_LED0 >> i)))
+			continue;
+		ret = qcom_pmi8950_update_bits(flash_data,
+					       PMI8950_LED0_CURRENT_REG + i,
+					       PMI8950_CURRENT_MASK,
+					       brightness - 1);
+		if (ret)
+			goto off;
+	}
+
+	/* Cycle module enable to clear latched status before applying the new level. */
+	ret = qcom_pmi8950_update_bits(flash_data, PMI8950_ENABLE_REG,
+				       PMI8950_ENABLE_MASK, 0);
+	if (ret)
+		goto off;
+
+	ret = qcom_pmi8950_torch_mode_set(flash_data, true);
+	if (ret)
+		goto off;
+
+	ret = qcom_pmi8950_update_bits(flash_data, PMI8950_ENABLE_REG,
+				       PMI8950_ENABLE_MASK,
+				       PMI8950_ENABLE_MODULE);
+	if (ret)
+		goto off;
+
+	ret = regmap_write(flash_data->regmap, strobe_reg,
+			   strobe | led->strobe_bits);
+	if (!ret)
+		goto unlock;
+
+off:
+	if (qcom_pmi8950_torch_off(flash_data))
+		dev_err(cdev->dev,
+			"Failed to turn off torch after an update error\n");
+unlock:
+	mutex_unlock(&flash_data->lock);
+	return ret;
+}
+
+static void qcom_pmi8950_torch_shutdown(void *data)
+{
+	struct device *dev = data;
+	struct qcom_flash_data *flash_data = dev_get_drvdata(dev);
+	int ret;
+
+	mutex_lock(&flash_data->lock);
+	flash_data->shutting_down = true;
+	ret = qcom_pmi8950_torch_off(flash_data);
+	if (ret)
+		dev_err(dev, "Failed to turn off torch: %d\n", ret);
+	mutex_unlock(&flash_data->lock);
+}
+
+static int qcom_pmi8950_torch_probe(struct device *dev,
+				    struct qcom_flash_data *flash_data)
+{
+	struct qcom_pmi8950_torch *leds, *led;
+	unsigned int used = 0;
+	u32 sources[PMI8950_CHANNELS], step_ua, current_ua;
+	int count, nsources, i, ret;
+	u8 limit = 0;
+
+	count = device_get_child_node_count(dev);
+	if (!count || count > PMI8950_CHANNELS)
+		return dev_err_probe(dev, -EINVAL,
+				     "Expected one or two torch LEDs\n");
+
+	leds = devm_kcalloc(dev, count, sizeof(*leds), GFP_KERNEL);
+	if (!leds)
+		return -ENOMEM;
+
+	led = leds;
+	device_for_each_child_node_scoped(dev, child) {
+		if (fwnode_property_present(child, "flash-max-microamp") ||
+		    fwnode_property_present(child, "flash-max-timeout-us"))
+			return dev_err_probe(
+				dev, -EINVAL,
+				"PMI8950 supports only torch mode\n");
+
+		nsources = fwnode_property_count_u32(child, "led-sources");
+		if (nsources < 1 || nsources > PMI8950_CHANNELS)
+			return dev_err_probe(dev, -EINVAL,
+					     "Invalid LED source count\n");
+
+		ret = fwnode_property_read_u32_array(child, "led-sources",
+						     sources, nsources);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to read led-sources\n");
+
+		for (i = 0; i < nsources; i++) {
+			unsigned int bit;
+
+			if (!sources[i] || sources[i] > PMI8950_CHANNELS)
+				return dev_err_probe(dev, -EINVAL,
+						     "Invalid LED source %u\n",
+						     sources[i]);
+
+			bit = PMI8950_STROBE_LED0 >> (sources[i] - 1);
+			if (used & bit)
+				return dev_err_probe(dev, -EINVAL,
+						     "Repeated LED source %u\n",
+						     sources[i]);
+			used |= bit;
+			led->strobe_bits |= bit;
+		}
+
+		ret = fwnode_property_read_u32(child, "led-max-microamp",
+					       &current_ua);
+		if (ret)
+			return dev_err_probe(
+				dev, ret, "Failed to read led-max-microamp\n");
+
+		step_ua = PMI8950_TORCH_STEP_UA * nsources;
+		if (current_ua < step_ua ||
+		    current_ua > PMI8950_TORCH_MAX_UA * nsources ||
+		    current_ua % step_ua)
+			return dev_err_probe(dev, -EINVAL,
+					     "Invalid torch current %u uA\n",
+					     current_ua);
+
+		led->flash_data = flash_data;
+		led->cdev.max_brightness = current_ua / step_ua;
+		led->cdev.brightness_set_blocking =
+			qcom_pmi8950_torch_brightness_set;
+		limit = max_t(u8, limit, led->cdev.max_brightness - 1);
+		led++;
+	}
+
+	ret = devm_mutex_init(dev, &flash_data->lock);
+	if (ret)
+		return ret;
+
+	ret = qcom_pmi8950_torch_off(flash_data);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "Failed to initialize torch off state\n");
+
+	ret = qcom_pmi8950_update_bits(flash_data, PMI8950_TIMER_CTRL_REG,
+				       PMI8950_TIMER_CTRL_MASK,
+				       PMI8950_TIMER_SAFETY);
+	if (ret)
+		return ret;
+
+	ret = qcom_pmi8950_update_bits(flash_data, PMI8950_CLAMP_CURRENT_REG,
+				       PMI8950_CURRENT_MASK, limit);
+	if (ret)
+		return ret;
+
+	ret = qcom_pmi8950_update_bits(flash_data, PMI8950_MAX_CURRENT_REG,
+				       PMI8950_CURRENT_MASK, limit);
+	if (ret)
+		return ret;
+
+	dev_set_drvdata(dev, flash_data);
+	ret = devm_add_action_or_reset(dev, qcom_pmi8950_torch_shutdown, dev);
+	if (ret)
+		return ret;
+
+	led = leds;
+	device_for_each_child_node_scoped(dev, child) {
+		struct led_init_data init_data = { .fwnode = child };
+
+		ret = devm_led_classdev_register_ext(dev, &led->cdev,
+						     &init_data);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to register torch LED\n");
+		led++;
+	}
+
+	return 0;
+}
+
 static int qcom_flash_led_probe(struct platform_device *pdev)
 {
 	struct qcom_flash_data *flash_data;
@@ -876,6 +1179,18 @@ static int qcom_flash_led_probe(struct platform_device *pdev)
 	if (rc < 0) {
 		dev_err(dev, "Read flash LED module subtype failed, rc=%d\n", rc);
 		return rc;
+	}
+
+	if (of_device_is_compatible(dev->of_node, "qcom,pmi8950-flash-led")) {
+		if (val != FLASH_SUBTYPE_2CH_PMI8950_VAL)
+			return dev_err_probe(
+				dev, -ENODEV,
+				"Unexpected PMI8950 LED subtype %#x\n", val);
+
+		flash_data->hw_type = QCOM_FLASH_2CH_PMI8950;
+		flash_data->regmap = regmap;
+		flash_data->reg_base = reg_base;
+		return qcom_pmi8950_torch_probe(dev, flash_data);
 	}
 
 	if (val == FLASH_SUBTYPE_3CH_PM8150_VAL) {
@@ -962,10 +1277,21 @@ static void qcom_flash_led_remove(struct platform_device *pdev)
 {
 	struct qcom_flash_data *flash_data = platform_get_drvdata(pdev);
 
+	if (flash_data->hw_type == QCOM_FLASH_2CH_PMI8950)
+		return;
+
 	while (flash_data->v4l2_flash[flash_data->leds_count] && flash_data->leds_count)
 		v4l2_flash_release(flash_data->v4l2_flash[flash_data->leds_count--]);
 
 	mutex_destroy(&flash_data->lock);
+}
+
+static void qcom_flash_led_shutdown(struct platform_device *pdev)
+{
+	struct qcom_flash_data *flash_data = platform_get_drvdata(pdev);
+
+	if (flash_data->hw_type == QCOM_FLASH_2CH_PMI8950)
+		qcom_pmi8950_torch_shutdown(&pdev->dev);
 }
 
 static const struct of_device_id qcom_flash_led_match_table[] = {
@@ -981,6 +1307,7 @@ static struct platform_driver qcom_flash_led_driver = {
 	},
 	.probe = qcom_flash_led_probe,
 	.remove = qcom_flash_led_remove,
+	.shutdown = qcom_flash_led_shutdown,
 };
 
 module_platform_driver(qcom_flash_led_driver);
