@@ -168,6 +168,12 @@
 };
 
 &cci_i2c0 {
+	dw9763: camera-lens@c {
+		compatible = "dongwoon,dw9763", "dongwoon,dw9768";
+		reg = <0x0c>;
+		vin-supply = <&pm8953_l17>;
+	};
+
 	camera-sensor@10 { // Primary rear camera
 		compatible = "samsung,s5k3l8";
 
@@ -185,6 +191,8 @@
 
 		rotation = <270>;
 		orientation = <1>;
+
+		lens-focus = <&dw9763>;
 
 		status = "okay";
 
@@ -249,6 +257,11 @@
 
 &pm8953_l2 {
 	regulator-min-microvolt = <1200000>;
+};
+
+&pm8953_l17 {
+	regulator-min-microvolt = <2850000>;
+	regulator-max-microvolt = <2850000>;
 };
 
 &sdhc_2 {
