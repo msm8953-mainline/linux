@@ -1200,8 +1200,9 @@ static int s5k2xx_power_off(struct device *dev)
 }
 
 static int s5k2xx_set_format(struct v4l2_subdev *sd,
-			    struct v4l2_subdev_state *sd_state,
-			    struct v4l2_subdev_format *fmt)
+			     const struct v4l2_subdev_client_info *ci,
+			     struct v4l2_subdev_state *sd_state,
+			     struct v4l2_subdev_format *fmt)
 {
 	struct s5k2xx *s5k2xx = to_s5k2(sd);
 	const struct s5k2xx_mode *mode;
