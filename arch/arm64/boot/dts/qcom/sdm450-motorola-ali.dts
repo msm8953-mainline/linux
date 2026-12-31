@@ -131,7 +131,6 @@
 };
 
 &mpss {
-	mss-supply = <&pm8953_s1>;
 	pll-supply = <&pm8953_l7>;
 
 	status = "okay";

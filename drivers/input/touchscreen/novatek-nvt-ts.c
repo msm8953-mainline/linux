@@ -211,7 +211,7 @@ static int nvt_ts_initial_power_on_and_register_inputdev(struct nvt_ts_data *dat
 	const struct nvt_ts_i2c_chip_data *chip;
 	struct input_dev *input;
 
-	if (!client->irq) {
+	if (!data->client->irq) {
 		dev_err(dev, "Error no irq specified\n");
 		return -EINVAL;
 	}
